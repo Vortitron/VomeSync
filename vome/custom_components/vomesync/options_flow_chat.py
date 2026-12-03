@@ -2,7 +2,8 @@
 
 The chat window for an install from HACS is Home Assistant's own Assist:
 the owner gives their assistant (OpenRouter, Anthropic, OpenAI, Ollama
-...) the "Vome" API under "Control Home Assistant", and it can use
+...) the "Vome" API under "AI tools" ("Control Home Assistant" before
+2026.11), and it can use
 :mod:`.chat_tools`.  This step is where they choose which of those tools
 it gets.  The add-on panel's Chat page reads and writes the same choice.
 """
@@ -46,7 +47,8 @@ def chat_info(llm_apis: bool) -> str:
 		)
 	return (
 		"To chat: Settings → Voice assistants → your assistant → the "
-		"conversation agent's options → **Control Home Assistant** → tick "
+		"conversation agent's options → **AI tools** (*Control Home Assistant* "
+		"before 2026.11) → tick "
 		"**Vome**. No assistant yet? Add the OpenRouter integration with your "
 		"key first. Only administrators get more than the read tools."
 	)

@@ -6,6 +6,11 @@
 		"recorder",
 		"web_rtc"
 	],
+	"categories": [
+		"computers_network.cloud_developer_tools",
+		"ai_voice.ai_models",
+		"computers_network.monitoring"
+	],
 	"codeowners": [
 		"@Vortitron"
 	],

@@ -1,7 +1,7 @@
 """The chat tools as a Home Assistant LLM API called "Vome".
 
 Home Assistant's conversation agents (OpenRouter, Anthropic, OpenAI,
-Ollama, Google ...) each have a "Control Home Assistant" choice of LLM
+Ollama, Google ...) each have an "AI tools" (before 2026.11 "Control Home Assistant") choice of LLM
 APIs.  Registering ours puts Vome in that list, so the owner's existing
 assistant — the Assist dialog, the phone app, voice — can use
 :mod:`.chat_tools` with no chat window of ours.
