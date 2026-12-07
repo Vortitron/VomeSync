@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.87 — 7 December 2026
+
+**Finding files in a big folder.** When an AI agent lists a folder through
+Vome, it can now filter by name and sort newest first across the whole folder,
+then page through the result. Before, a listing stopped at the first 500
+files in name order before any filter was applied. In a folder of thousands of
+camera snapshots, that meant the day's latest photos never showed up. Each
+file in a listing now also shows when it was last changed.
+
+Bundles the Vome integration 0.9.71.
+
 ## 0.3.86 — 16 November 2026
 
 **Vome switches work again.** Vome 0.3.84 and 0.3.85 could not fetch your

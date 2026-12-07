@@ -98,7 +98,6 @@ from .const import (
 	FILES_ALLOWED_METHODS,
 	FILES_ALLOWED_PATHS,
 	FILES_DENIED_DIRS,
-	FILES_MAX_ENTRIES,
 	FILES_MAX_MEDIA_READ_BYTES,
 	FILES_MAX_READ_BYTES,
 	FILES_MEDIA_PATHS,
@@ -1995,7 +1994,9 @@ class RelayClient:
 				sorted(self._named_media_dirs(base))
 				if portion == "/media_list" and not prefix and target == base else []
 			)
-			return self._media_op(portion, base, target, read_encoding, prefix, extra)
+			return self._media_op(
+				portion, base, target, read_encoding, prefix, extra, query,
+			)
 
 		base = self._config_dir()
 		target, problem = self._resolve_config_path(rel)
@@ -2021,7 +2022,7 @@ class RelayClient:
 				"path": str(target.relative_to(base)),
 				"body": body if portion == "/write" else None,
 			}
-		return self._files_op(portion, target, body, read_encoding)
+		return self._files_op(portion, target, body, read_encoding, query)
 
 	async def _hand_yaml_to_app(
 		self, request: dict
@@ -2034,32 +2035,11 @@ class RelayClient:
 
 	@staticmethod
 	def _list_dir(
-		base: Path, target: Path, denied: tuple[str, ...] = ()
+		base: Path, target: Path, denied: tuple[str, ...] = (),
+		query: Optional[dict[str, str]] = None,
 	) -> tuple[int, Optional[str], Optional[str]]:
-		"""One directory's entries, relative to ``base``, capped."""
-		if not target.is_dir():
-			return 0, None, "Not a directory."
-		entries = []
-		for child in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name)):
-			if child.name in denied:
-				continue
-			try:
-				stat = child.stat()
-			except OSError:
-				continue
-			entries.append({
-				"name": child.name,
-				"path": str(child.relative_to(base)),
-				"is_dir": child.is_dir(),
-				"size": stat.st_size if child.is_file() else None,
-			})
-			if len(entries) >= FILES_MAX_ENTRIES:
-				break
-		return 200, json.dumps({
-			"path": "" if target == base else str(target.relative_to(base)),
-			"entries": entries,
-			"truncated": len(entries) >= FILES_MAX_ENTRIES,
-		}), None
+		"""One directory's entries, filtered, sorted and paged (see file_ops.list_dir)."""
+		return file_ops.list_dir(base, target, denied, query)
 
 	@staticmethod
 	def _read_file(
@@ -2096,6 +2076,7 @@ class RelayClient:
 	def _media_op(
 		self, portion: str, base: Path, target: Path, read_encoding: str = "utf8",
 		prefix: str = "", extra_dirs: Optional[list] = None,
+		query: Optional[dict[str, str]] = None,
 	) -> tuple[int, Optional[str], Optional[str]]:
 		"""Blocking half of a media-folder call: list or read, never write.
 
@@ -2104,7 +2085,7 @@ class RelayClient:
 		shown as entries of the root listing so a caller can find them.
 		"""
 		if portion == "/media_list":
-			status, body, error = self._list_dir(base, target)
+			status, body, error = self._list_dir(base, target, (), query)
 		else:
 			status, body, error = self._read_file(
 				base, target, read_encoding, FILES_MAX_MEDIA_READ_BYTES,
@@ -2123,14 +2104,18 @@ class RelayClient:
 			for entry in payload.get("entries") or []:
 				entry["path"] = _prefixed(entry.get("path") or "")
 		entries = payload.get("entries")
-		if extra_dirs and isinstance(entries, list):
+		# The named folders lead the root listing's first page, unfiltered
+		# listings only: a caller paging or matching a pattern is after files.
+		filtered = bool((query or {}).get("glob")) or (query or {}).get("offset") not in (None, "", "0")
+		if extra_dirs and isinstance(entries, list) and not filtered:
 			taken = {entry.get("name") for entry in entries}
-			for key in extra_dirs:
-				if key not in taken:
-					entries.append({
-						"name": key, "path": key, "is_dir": True, "size": None,
-						"media_dir": True,
-					})
+			added = [
+				{"name": key, "path": key, "is_dir": True, "size": None, "media_dir": True}
+				for key in extra_dirs if key not in taken
+			]
+			entries[:0] = added
+			if isinstance(payload.get("total_entries"), int):
+				payload["total_entries"] += len(added)
 		return status, json.dumps(payload), error
 
 	def _move_file(
@@ -2140,12 +2125,13 @@ class RelayClient:
 		return file_ops.move_file(self._config_dir(), source, dest, overwrite)
 
 	def _files_op(
-		self, portion: str, target: Path, body: Any, read_encoding: str = "utf8"
+		self, portion: str, target: Path, body: Any, read_encoding: str = "utf8",
+		query: Optional[dict[str, str]] = None,
 	) -> tuple[int, Optional[str], Optional[str]]:
 		"""List, read, write or delete under the config directory (not YAML changes)."""
 		base = self._config_dir()
 		if portion == "/list":
-			return self._list_dir(base, target, FILES_DENIED_DIRS)
+			return self._list_dir(base, target, FILES_DENIED_DIRS, query)
 
 		if portion == "/read":
 			return self._read_file(

@@ -14,6 +14,7 @@ Mirrors the AsyncMock(session) style used in test_api_client.py.
 import asyncio
 import base64
 import json
+import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -2835,6 +2836,110 @@ class TestNamedMediaDirs:
 		status, _body, error = await client.execute(
 			"GET", "/media_read?path=frontpath/../../configuration.yaml", None, "files")
 		assert status == 0 and "outside the frontpath media folder" in error
+
+
+class TestListingPastTheCap:
+	"""The pattern and the order apply to the whole folder, then the page is cut.
+
+	GamlaBio, 7 Dec 2026: frontpath_snapshots holds thousands of photos, the
+	listing stopped at the first 500 by name, and a glob only filtered those,
+	so that day's photos could not be found by listing at all.
+	"""
+
+	def _snapshots(self, tmp_path, count=FILES_MAX_ENTRIES + 300):
+		media = tmp_path / "media"
+		media.mkdir()
+		snaps = tmp_path / "config" / "frontpath_snapshots"
+		snaps.mkdir(parents=True)
+		for i in range(count):
+			f = snaps / f"web-{i:05d}.jpg"
+			f.write_bytes(b"x" * 3)
+			os.utime(f, (1_700_000_000 + i, 1_700_000_000 + i))
+		(snaps / "today-1.png").write_bytes(b"png")
+		os.utime(snaps / "today-1.png", (1_600_000_000, 1_600_000_000))
+		dirs = {"local": str(media), "frontpath": str(snaps)}
+		return TestMoveAndMediaFiles._client(None, tmp_path / "config", dirs), snaps
+
+	async def _list(self, client, portion, query):
+		status, body, error = await client.execute("GET", f"{portion}?{query}", None, "files")
+		assert status == 200, error
+		return json.loads(body)
+
+	@pytest.mark.asyncio
+	async def test_a_glob_finds_files_past_the_first_500(self, tmp_path):
+		client, _snaps = self._snapshots(tmp_path)
+		listing = await self._list(client, "/media_list", "path=frontpath&glob=web-0079*.jpg")
+		assert [e["name"] for e in listing["entries"]] == [f"web-0079{i}.jpg" for i in range(10)]
+		assert listing["total_entries"] == 10 and listing["truncated"] is False
+		assert listing["entries"][0]["path"] == "frontpath/web-00790.jpg"
+
+	@pytest.mark.asyncio
+	async def test_newest_first_puts_the_latest_on_the_first_page(self, tmp_path):
+		client, _snaps = self._snapshots(tmp_path)
+		listing = await self._list(client, "/media_list", "path=frontpath&sort=newest&limit=3")
+		names = [e["name"] for e in listing["entries"]]
+		last = FILES_MAX_ENTRIES + 299
+		assert names == [f"web-{last:05d}.jpg", f"web-{last - 1:05d}.jpg", f"web-{last - 2:05d}.jpg"]
+		assert listing["entries"][0]["modified"].endswith("Z")
+		assert listing["total_entries"] == FILES_MAX_ENTRIES + 301
+		assert listing["truncated"] is True and listing["next_offset"] == 3
+		oldest = await self._list(client, "/media_list", "path=frontpath&sort=oldest&limit=1")
+		assert oldest["entries"][0]["name"] == "today-1.png"
+
+	@pytest.mark.asyncio
+	async def test_offset_pages_through_and_the_last_page_says_so(self, tmp_path):
+		client, _snaps = self._snapshots(tmp_path, count=12)
+		first = await self._list(client, "/media_list", "path=frontpath&limit=5")
+		rest = await self._list(client, "/media_list", f"path=frontpath&offset={first['next_offset']}&limit=500")
+		assert len(first["entries"]) + len(rest["entries"]) == 13
+		assert rest["truncated"] is False and "next_offset" not in rest
+		assert first["total_bytes"] == 12 * 3 + 3
+
+	@pytest.mark.asyncio
+	async def test_the_named_folders_lead_an_unfiltered_root_listing_only(self, tmp_path):
+		client, _snaps = self._snapshots(tmp_path, count=1)
+		root = await self._list(client, "/media_list", "path=")
+		assert root["entries"][0]["name"] == "frontpath" and root["total_entries"] == 1
+		matched = await self._list(client, "/media_list", "path=&glob=*.jpg")
+		assert matched["entries"] == []
+
+	@pytest.mark.asyncio
+	async def test_the_config_listing_filters_the_whole_folder_and_hides_storage(self, tmp_path):
+		cfg = tmp_path / "config"
+		(cfg / ".storage").mkdir(parents=True)
+		snaps = cfg / "frontpath_snapshots"
+		snaps.mkdir()
+		for i in range(FILES_MAX_ENTRIES + 50):
+			(snaps / f"a-{i:05d}.jpg").write_bytes(b"")
+		(snaps / "zz-wanted.jpg").write_bytes(b"")
+		client = TestMoveAndMediaFiles._client(None, cfg)
+		listing = await self._list(client, "/list", "path=frontpath_snapshots&glob=zz-*")
+		assert [e["path"] for e in listing["entries"]] == ["frontpath_snapshots/zz-wanted.jpg"]
+		by_path = await self._list(client, "/list", "path=frontpath_snapshots&glob=frontpath_snapshots/zz-*")
+		assert by_path["total_entries"] == 1
+		root = await self._list(client, "/list", "path=&glob=.*")
+		assert ".storage" not in [e["name"] for e in root["entries"]]
+
+	@pytest.mark.asyncio
+	async def test_bad_arguments_are_refused_plainly(self, tmp_path):
+		client, _snaps = self._snapshots(tmp_path, count=1)
+		for query, words in (
+			("path=frontpath&sort=size", "sort must be"),
+			("path=frontpath&limit=501", "limit 1-500"),
+			("path=frontpath&offset=-1", "whole numbers"),
+			("path=frontpath&glob=" + "x" * 201, "longer than"),
+		):
+			status, _body, error = await client.execute("GET", f"/media_list?{query}", None, "files")
+			assert status == 0 and words in error, query
+
+	def test_the_glob_rules_match_the_mcps(self):
+		from custom_components.vomesync.file_ops import glob_regex
+		assert glob_regex("*.YAML").match("a.yaml")
+		assert not glob_regex("*.yaml").match("dir/a.yaml")
+		assert glob_regex("**/*.yaml").match("a.yaml") and glob_regex("**/*.yaml").match("x/y/a.yaml")
+		assert glob_regex("{a,b}.txt").match("b.txt") and not glob_regex("{a,b}.txt").match("c.txt")
+		assert glob_regex("a[1].txt").match("a[1].txt") and not glob_regex("a[1].txt").match("a1.txt")
+		assert glob_regex("web-?.jpg").match("web-1.jpg") and not glob_regex("web-?.jpg").match("web-10.jpg")
 
 
 # ── Access-event reporting (the home's own failed-login notifications) ──────
