@@ -17,6 +17,8 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -220,3 +222,173 @@ def apply(
 	if op == "write":
 		return write_file(base, target, body)
 	return 0, None, f"Unknown file operation: {op}"
+
+
+# ── Listing one folder ────────────────────────────────────────────────────
+#
+# A listing used to stop at the first 500 entries (folders first, then A-Z)
+# and leave filtering to the caller, so in a folder of thousands of camera
+# snapshots the newest ones were never in it, whatever pattern was asked for
+# (GamlaBio's frontpath_snapshots, 7 Dec 2026).  The whole folder is now
+# filtered and sorted here, and only the page that answers goes back.
+
+# Entries one answer carries: the relay frame carries the whole listing.
+LIST_MAX_ENTRIES = 500
+# Entries looked at in one folder.  A folder bigger than this is listed from
+# what was seen, and the answer says so.
+LIST_MAX_SCAN = 100_000
+LIST_SORTS = ("name", "newest", "oldest")
+LIST_MAX_GLOB = 200
+
+
+def glob_regex(glob: str) -> re.Pattern[str]:
+	"""A shell-style glob as a case-insensitive regular expression.
+
+	The same rules as the Vome MCP's ``globToRegExp``: ``*`` and ``?`` stay
+	in one path segment, ``**`` crosses them (``**/`` also matches nothing),
+	``{a,b}`` is an alternation, and everything else is literal.  No
+	character classes, so a pattern can never become a costly regex.
+	"""
+	out = []
+	depth = 0
+	i = 0
+	while i < len(glob):
+		ch = glob[i]
+		if ch == "*":
+			if glob[i + 1:i + 2] == "*":
+				i += 1
+				if glob[i + 1:i + 2] == "/":
+					i += 1
+					out.append("(?:.*/)?")
+				else:
+					out.append(".*")
+			else:
+				out.append("[^/]*")
+		elif ch == "?":
+			out.append("[^/]")
+		elif ch == "{":
+			depth += 1
+			out.append("(?:")
+		elif ch == "}" and depth > 0:
+			depth -= 1
+			out.append(")")
+		elif ch == "," and depth > 0:
+			out.append("|")
+		else:
+			out.append(re.escape(ch))
+		i += 1
+	out.append(")" * depth)
+	return re.compile("^" + "".join(out) + "$", re.IGNORECASE)
+
+
+def _int_arg(raw: Any, default: int, low: int, high: int) -> Optional[int]:
+	if raw in (None, ""):
+		return default
+	try:
+		value = int(str(raw))
+	except ValueError:
+		return None
+	return value if low <= value <= high else None
+
+
+def list_dir(
+	base: Path, target: Path, denied: tuple[str, ...] = (),
+	query: Optional[dict[str, str]] = None,
+) -> tuple[int, Optional[str], Optional[str]]:
+	"""One folder's entries, filtered and sorted before the page is cut.
+
+	Query keys, all optional: ``glob`` (without a ``/`` it matches the name,
+	with one the path from ``base`` or from this folder), ``sort`` (``name``:
+	folders first then A-Z, the default; ``newest`` or ``oldest`` by
+	modification time), ``offset`` and ``limit`` (at most 500).  A caller
+	that sends none of them gets what it always got: the first 500 by name.
+	"""
+	query = query or {}
+	if not target.is_dir():
+		return 0, None, "Not a directory."
+	glob = (query.get("glob") or "").strip()
+	if len(glob) > LIST_MAX_GLOB:
+		return 0, None, f"glob is longer than {LIST_MAX_GLOB} characters."
+	sort = (query.get("sort") or "name").strip().lower()
+	if sort not in LIST_SORTS:
+		return 0, None, "sort must be 'name', 'newest' or 'oldest'."
+	offset = _int_arg(query.get("offset"), 0, 0, LIST_MAX_SCAN)
+	limit = _int_arg(query.get("limit"), LIST_MAX_ENTRIES, 1, LIST_MAX_ENTRIES)
+	if offset is None or limit is None:
+		return 0, None, f"offset and limit must be whole numbers (limit 1-{LIST_MAX_ENTRIES})."
+
+	folder = "" if target == base else str(target.relative_to(base))
+	pattern = glob_regex(glob) if glob else None
+	by_path = "/" in glob
+
+	def matches(name: str, path: str) -> bool:
+		if pattern is None:
+			return True
+		if not by_path:
+			return bool(pattern.match(name))
+		return bool(pattern.match(path)) or bool(pattern.match(name if folder else path))
+
+	found: list[tuple[str, bool, Optional[int], float]] = []
+	scanned = 0
+	scan_truncated = False
+	try:
+		with os.scandir(target) as listing:
+			for child in listing:
+				scanned += 1
+				if scanned > LIST_MAX_SCAN:
+					scan_truncated = True
+					break
+				if child.name in denied:
+					continue
+				path = f"{folder}/{child.name}" if folder else child.name
+				if not matches(child.name, path):
+					continue
+				try:
+					stat = child.stat()
+					is_dir = child.is_dir()
+					is_file = child.is_file()
+				except OSError:
+					continue
+				found.append((child.name, is_dir, stat.st_size if is_file else None, stat.st_mtime))
+	except OSError as err:
+		return 0, None, f"Could not list the folder: {err}"
+
+	if sort == "name":
+		found.sort(key=lambda e: (not e[1], e[0]))
+	else:
+		found.sort(key=lambda e: e[0])
+		found.sort(key=lambda e: e[3], reverse=(sort == "newest"))
+
+	page = found[offset:offset + limit]
+	more = offset + len(page) < len(found)
+	answer: dict[str, Any] = {
+		"path": folder,
+		"entries": [
+			{
+				"name": name,
+				"path": f"{folder}/{name}" if folder else name,
+				"is_dir": is_dir,
+				"size": size,
+				"modified": datetime.fromtimestamp(mtime, timezone.utc)
+				.isoformat(timespec="seconds").replace("+00:00", "Z"),
+			}
+			for name, is_dir, size, mtime in page
+		],
+		# Kept for callers from before paging: true when entries are missing.
+		"truncated": more or scan_truncated,
+		"total_entries": len(found),
+		"total_bytes": sum(e[2] or 0 for e in found if not e[1]),
+		"offset": offset,
+		"sort": sort,
+	}
+	if glob:
+		answer["glob"] = glob
+	if more:
+		answer["next_offset"] = offset + len(page)
+	if scan_truncated:
+		answer["scan_truncated"] = True
+		answer["note"] = (
+			f"This folder holds more than {LIST_MAX_SCAN} entries; only the first "
+			f"{LIST_MAX_SCAN} the disk returned were looked at."
+		)
+	return 200, json.dumps(answer), None
