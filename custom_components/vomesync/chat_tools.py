@@ -4,7 +4,8 @@ One list, two ways in:
 
 * **Assist.**  :mod:`.llm_api` registers these as the "Vome" LLM API, so
   any conversation agent the owner already has (OpenRouter, Anthropic,
-  OpenAI, Ollama ...) can be given them under "Control Home Assistant".
+  OpenAI, Ollama ...) can be given them under "AI tools"
+  ("Control Home Assistant" before 2026.11).
   That is the chat window for an install from HACS: the Assist dialog,
   the phone app and voice, with nothing of ours to draw.
 * **The add-on panel's Chat page.**  The panel runs its own conversation

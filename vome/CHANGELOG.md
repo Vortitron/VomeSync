@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.88 — 11 December 2026
+
+**"AI tools", as Home Assistant calls it now.** Since Home Assistant 2026.11,
+the conversation agent setting where you tick Vome is called **AI tools**
+(it used to be *Control Home Assistant*). The Vome app and the integration's
+Configure page now use the new name, and mention the old one for anyone on an
+older Home Assistant.
+
+**In the Marketplace.** The integration now names its categories (cloud and
+developer tools, AI models, monitoring), so Home Assistant's Marketplace lists
+it alongside the built-in ones, and its Marketplace page leaves out the parts
+of our README about how Vome is built.
+
+Bundles the Vome integration 0.9.72.
+
 ## 0.3.87 — 7 December 2026
 
 **Finding files in a big folder.** When an AI agent lists a folder through

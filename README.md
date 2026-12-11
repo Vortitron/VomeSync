@@ -55,7 +55,9 @@ logging in as you. Start at **[vome.io/get-started](https://vome.io/get-started?
 These installs have no app store, so the Vome integration goes in through
 HACS instead:
 
+<!-- ha-marketplace:exclude-start -->
 <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=Vortitron&repository=VomeSync&category=integration"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open the Vome integration in HACS" height="40"></a>
+<!-- ha-marketplace:exclude-end -->
 
 Or add the repository yourself: in Home Assistant, **Settings → Add-ons →
 Add-on Store → ⋮ → Repositories**, and paste `https://github.com/Vortitron/VomeSync`.
@@ -67,12 +69,16 @@ Cursor and VS Code.
 
 To chat without the app, use Home Assistant's own Assist: set up an
 assistant (the OpenRouter integration takes your key), then under
-**Settings → Voice assistants → your assistant → Control Home Assistant**
-tick **Vome**. What it may do is on **Configure → AI chat**. Since Home
+**Settings → Voice assistants → your assistant → the conversation agent's
+options → AI tools** (*Control Home Assistant* before 2026.11) tick **Vome**. What it may do is on **Configure → AI chat**. Since Home
 Assistant 2026.11 only an administrator can tick it, and Home Assistant
 shares it nowhere else until they do: for an AI app that connects to Home
 Assistant's own MCP server, tick **Vome** in the *Model Context Protocol
 Server* integration's settings too.
+
+<!-- ha-marketplace:exclude-start -->
+<!-- Home Assistant 2026.12+ leaves this out of its Marketplace page: the
+     developer half means nothing inside Home Assistant. -->
 
 ---
 
@@ -449,6 +455,8 @@ Redis backup and GDPR notes: **[VomeSync-server](https://github.com/Vortitron/Vo
 - ✅ **HA Integration Tests**: 254 passing, 1 skipped (pytest with mocked HA core)
 - ✅ **Backend API**: Fully functional (create, toggle, status, WebSocket)
 - ⚠ **HA UI**: Requires manual testing through options flow
+
+<!-- ha-marketplace:exclude-end -->
 
 ## Contact
 - **Support**: Please use [GitHub Issues](https://github.com/Vortitron/VomeSync/issues).

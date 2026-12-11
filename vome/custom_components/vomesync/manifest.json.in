@@ -6,6 +6,11 @@
 		"recorder",
 		"web_rtc"
 	],
+	"categories": [
+		"computers_network.cloud_developer_tools",
+		"ai_voice.ai_models",
+		"computers_network.monitoring"
+	],
 	"codeowners": [
 		"@Vortitron"
 	],
@@ -18,5 +23,5 @@
 	"requirements": [
 		"websockets>=11.0.0"
 	],
-	"version": "0.9.71"
+	"version": "0.9.72"
 }
