@@ -200,6 +200,10 @@ async def test_local_only_sign_in_is_refused_and_revoked(hass, proxy, fake_ha):
 	assert hass.auth.async_get_refresh_token(refresh.id) is None
 
 
+# aiohttp 3.14 re-arms the heartbeat of a server WebSocket that is closing
+# when the client's last frame arrives: aio-libs/aiohttp#14125. The refused
+# login closes from our side, so its timer outlives the test.
+@pytest.mark.parametrize("expected_lingering_timers", [True])
 async def test_websocket_auth(hass, proxy, fake_ha):
 	_r, normal = await _token(hass, local_only=False)
 	_r, local = await _token(hass, local_only=True)

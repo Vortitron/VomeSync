@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from homeassistant.core import Context
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.vomesync.const import DOMAIN
 from test_platforms_core import _stubbed
@@ -113,6 +113,8 @@ async def test_a_switch_is_named_once_not_twice(hass, owned):
 	owned.switches[UID]["name"] = "Desk lamp"
 	owned.async_update_listeners()
 	await hass.async_block_till_done()
-	device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, UID)})
+	# The integration's own lookup: the unscoped one is deprecated since 2026.8.
+	from custom_components.vomesync.device_compat import async_get_device_by_identifier
+	device = async_get_device_by_identifier(hass, (DOMAIN, UID), owned.config_entry.entry_id)
 	assert device.name == "Desk lamp"
 	assert hass.states.get(entity_id).attributes["friendly_name"] == "Desk lamp"

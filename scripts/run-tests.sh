@@ -254,7 +254,7 @@ run_hass_tests() {
 	fi
 
 	# APIs newer than the pinned Core (web_rtc ICE servers, 2024.11+) are
-	# tested on a real current Core in their own Python 3.13 venv.
+	# tested on a real current Core in their own Python 3.14 venv.
 	if scripts/run-core-tests.sh; then
 		log_success "Current-Core integration tests passed"
 	else
