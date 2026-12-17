@@ -53,6 +53,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 	_register_http_views(hass)
 	_register_chat(hass)
 	_register_ws_commands(hass)
+	_register_viewer_token(hass)
 	return True
 
 
@@ -60,6 +61,12 @@ def _register_ws_commands(hass: HomeAssistant) -> None:
 	"""Vome's WebSocket commands (the list of commands the home accepts)."""
 	from .ws_commands import async_register_ws_commands
 	async_register_ws_commands(hass)
+
+
+def _register_viewer_token(hass: HomeAssistant) -> None:
+	"""``vomesync/viewer_token``: a read-only login for dashboard screenshots."""
+	from .viewer_token import async_register_viewer_token
+	async_register_viewer_token(hass)
 
 
 def _register_chat(hass: HomeAssistant) -> None:
