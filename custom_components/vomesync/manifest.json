@@ -2,6 +2,7 @@
 	"domain": "vomesync",
 	"name": "Vome",
 	"after_dependencies": [
+		"hassio",
 		"http",
 		"recorder",
 		"web_rtc"
@@ -23,5 +24,5 @@
 	"requirements": [
 		"websockets>=11.0.0"
 	],
-	"version": "0.9.73"
+	"version": "0.9.74"
 }

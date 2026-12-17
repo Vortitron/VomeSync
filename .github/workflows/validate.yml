@@ -5,14 +5,15 @@
 # hassfest, Home Assistant's manifest and translations validator. Jenkins
 # still owns the tests (see test.yml); this only proves the integration is
 # shaped the way HACS and Home Assistant expect, so it runs when the
-# integration changes on main, or by hand.
+# integration changes, or by hand. On Develop as well as main: 0.9.73 was
+# released before hassfest said its manifest lacked a dependency.
 # =============================================================================
 name: Validate
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, Develop]
     paths:
       - "custom_components/vomesync/**"
       - "hacs.json"

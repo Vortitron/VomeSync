@@ -250,3 +250,17 @@ class TestSupervisorIsReachedThroughHomeAssistant:
 		)
 		hits = [value for _line, value in self._code_strings(old) if any(b in value for b in self._FORBIDDEN)]
 		assert hits == ["http://supervisor/addons", "SUPERVISOR_TOKEN"]
+
+	def test_the_manifest_names_hassio(self):
+		"""hassfest refuses a component that is imported and not declared.
+
+		After, not a dependency: a Container install has no hassio, and the
+		integration must load there.
+		"""
+		import json
+		from pathlib import Path
+
+		root = Path(__file__).resolve().parents[2] / "custom_components" / "vomesync"
+		manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+		assert "hassio" in manifest["after_dependencies"]
+		assert "hassio" not in manifest["dependencies"]
