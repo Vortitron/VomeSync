@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.90 — 17 December 2026
+
+**Dashboard pictures for your AI, without your login.** An AI working on your
+dashboards through Vome can now see how a view looks. Vome takes the picture
+as a read-only "Vome viewer" that this version adds to Home Assistant: it can
+look but not change anything, each sign-in lasts five minutes, and Vome keeps
+neither the sign-in nor the picture. Camera pictures stay blank unless you
+ticked Cameras for that key on vome.io. Dashboards marked "Admin only" are
+never shot.
+
+**Your home can list what it understands.** Vome can now ask Home Assistant
+which commands it accepts, so an AI uses the ones your version really has.
+
+Bundles the Vome integration 0.9.74.
+
 ## 0.3.89 — 17 December 2026
 
 **The "Deprecated use of the Supervisor API token" repair.** If you use
