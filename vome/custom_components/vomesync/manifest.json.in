@@ -2,6 +2,7 @@
 	"domain": "vomesync",
 	"name": "Vome",
 	"after_dependencies": [
+		"hassio",
 		"http",
 		"recorder",
 		"web_rtc"
