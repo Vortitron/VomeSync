@@ -16,7 +16,7 @@ import voluptuous as vol
 from homeassistant.components import stt
 from homeassistant.helpers import selector
 from homeassistant.setup import async_setup_component
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.vomesync import home_ai
 from custom_components.vomesync.const import (
@@ -100,7 +100,7 @@ async def test_generate_data_sends_a_shrunk_picture_and_returns_words(hass, tmp_
 	entity = hass.data["entity_components"]["ai_task"].get_entity("ai_task.vome_ai")
 	with patch.object(home_ai, "async_look", look):
 		from homeassistant.helpers import chat_session
-		with chat_session.async_get_chat_session(hass) as session:
+		with chat_session.async_get_chat_session(hass, context=None) as session:
 			result = await entity.internal_async_generate_data(session, task)
 	assert result.data == "A fox on the lawn."
 	assert sent["careful"] is False and sent["structure"] is None
@@ -133,7 +133,7 @@ async def test_a_structure_is_sent_as_json_schema_and_comes_back_as_data(hass, t
 	entity = hass.data["entity_components"]["ai_task"].get_entity("ai_task.vome_ai")
 	with patch.object(home_ai, "async_look", look):
 		from homeassistant.helpers import chat_session
-		with chat_session.async_get_chat_session(hass) as session:
+		with chat_session.async_get_chat_session(hass, context=None) as session:
 			result = await entity.internal_async_generate_data(session, task)
 	assert result.data == {"seen": True, "what": "fox"}
 	assert sent["careful"] is True
@@ -154,7 +154,7 @@ async def test_a_task_without_a_picture_is_refused_before_vome_is_asked(hass):
 		raise AssertionError("Vome was called without a picture")
 
 	with patch.object(home_ai, "async_look", look), \
-			chat_session.async_get_chat_session(hass) as session, \
+			chat_session.async_get_chat_session(hass, context=None) as session, \
 			pytest.raises(HomeAssistantError):
 		await entity.internal_async_generate_data(
 			session, ai_task.GenDataTask(name="x", instructions="Anything?"))

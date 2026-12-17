@@ -41,7 +41,6 @@ from custom_components.vomesync.const import (
 	FILES_MAX_ENTRIES,
 	FILES_MAX_MEDIA_READ_BYTES,
 	RELAY_RPC_MAX_BINARY_BYTES,
-	SUPERVISOR_TOKEN_ENV,
 )
 
 
@@ -164,7 +163,7 @@ class TestExecute:
 	async def test_no_token_available(self, monkeypatch):
 		# Even with a Supervisor env present, no minted/manual token → no call:
 		# the /core/api proxy must never be used (it 401s core's own token).
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "supervisor-tok")
+		monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor-tok")
 		session, _ = _mock_session_with_response()
 		client = _client(session)  # no local_token
 		status, body, error = await client.execute("GET", "/api/states", None)
@@ -571,33 +570,59 @@ class TestEsphome:
 	_INGRESS_INFO = {"ingress": True, "ingress_port": 64279, "network": {"6052/tcp": None}}
 
 	@staticmethod
-	def _session_with_addons(addons, info=None, info_status=200, status=200, text="[]"):
-		"""Mock session serving /addons (list), /addons/<slug>/info, and the dashboard."""
+	def _supervisor(monkeypatch, addons, info=None, info_error=None, list_error=None):
+		"""Stand in for Home Assistant's Supervisor client (aiohasupervisor).
+
+		Discovery asks Home Assistant for its client and calls
+		``addons.list()`` and ``addons.addon_info(slug)`` on it; the client
+		answers with objects, and its add-on state is an enum.  Returns the
+		fake, whose mocks count the calls.
+		"""
+		from enum import Enum
+
+		class _State(str, Enum):
+			STARTED = "started"
+			STOPPED = "stopped"
+
+		def _addon(row):
+			return SimpleNamespace(
+				slug=row.get("slug"), name=row.get("name"),
+				state=_State(row["state"]) if row.get("state") else None,
+			)
+
+		supervisor = SimpleNamespace(addons=SimpleNamespace(
+			list=AsyncMock(
+				return_value=[_addon(a) for a in addons], side_effect=list_error,
+			),
+			addon_info=AsyncMock(
+				return_value=SimpleNamespace(**{
+					"ingress": False, "ingress_port": None, "network": None,
+					**(info or {}),
+				}),
+				side_effect=info_error,
+			),
+		))
+		monkeypatch.setattr(rc, "_supervisor_client", lambda _hass: (supervisor, None))
+		return supervisor
+
+	@staticmethod
+	def _dashboard_session(status=200, text="[]"):
+		"""A session for the dashboard only: the Supervisor is never reached through it."""
 		session, _ = _mock_session_with_response(status=status, text=text)
-		list_resp = AsyncMock()
-		list_resp.status = 200
-		list_resp.json.return_value = {"data": {"addons": addons}}
-		info_resp = AsyncMock()
-		info_resp.status = info_status
-		info_resp.json.return_value = {"data": info or {}}
-
-		def _get(url, **_kwargs):
-			cm = AsyncMock()
-			cm.__aenter__.return_value = info_resp if url.endswith("/info") else list_resp
-			return cm
-
-		session.get = MagicMock(side_effect=_get)
+		session.get = MagicMock(side_effect=AssertionError(
+			"discovery must go through Home Assistant's Supervisor client"))
 		return session
 
 	@pytest.mark.asyncio
 	async def test_discovery_via_supervisor_uses_ingress_port(self, monkeypatch):
 		# Default add-on install: nothing listens on <hostname>:6052; the
 		# dashboard is only reachable on localhost at the ingress port.
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "sup")
-		session = self._session_with_addons(
+		self._supervisor(
+			monkeypatch,
 			[{"slug": "5c53de3b_esphome", "name": "ESPHome", "state": "started"}],
 			info=self._INGRESS_INFO,
 		)
+		session = self._dashboard_session()
 		client = _client(session)  # no explicit esphome_url
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
 		assert status == 200 and error is None
@@ -607,11 +632,12 @@ class TestEsphome:
 	@pytest.mark.asyncio
 	async def test_discovery_prefers_mapped_web_port(self, monkeypatch):
 		# A user-enabled web port wins over ingress (it is the documented API).
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "sup")
-		session = self._session_with_addons(
+		self._supervisor(
+			monkeypatch,
 			[{"slug": "5c53de3b_esphome", "name": "ESPHome", "state": "started"}],
 			info={"ingress": True, "ingress_port": 64279, "network": {"6052/tcp": 6052}},
 		)
+		session = self._dashboard_session()
 		client = _client(session)
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
 		assert status == 200 and error is None
@@ -622,11 +648,12 @@ class TestEsphome:
 	async def test_discovery_falls_back_when_info_unavailable(self, monkeypatch):
 		# If the info call fails, fall back to the legacy <hostname>:6052 guess
 		# rather than refusing outright (covers third-party dashboards).
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "sup")
-		session = self._session_with_addons(
+		self._supervisor(
+			monkeypatch,
 			[{"slug": "a0d7b954_esphome", "name": "ESPHome", "state": "started"}],
-			info_status=500,
+			info_error=RuntimeError("HTTP 500"),
 		)
+		session = self._dashboard_session()
 		client = _client(session)
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
 		assert status == 200 and error is None
@@ -636,10 +663,11 @@ class TestEsphome:
 	@pytest.mark.asyncio
 	async def test_discovery_skips_stopped_addon(self, monkeypatch):
 		# A stopped add-on is unreachable: report it, don't connect.
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "sup")
-		session = self._session_with_addons(
-			[{"slug": "5c53de3b_esphome", "name": "ESPHome Device Builder", "state": "stopped"}]
+		self._supervisor(
+			monkeypatch,
+			[{"slug": "5c53de3b_esphome", "name": "ESPHome Device Builder", "state": "stopped"}],
 		)
+		session = self._dashboard_session()
 		client = _client(session)
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
 		assert status == 0 and "installed but not running" in error
@@ -648,11 +676,11 @@ class TestEsphome:
 
 	@pytest.mark.asyncio
 	async def test_discovery_prefers_started_addon(self, monkeypatch):
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "sup")
-		session = self._session_with_addons([
+		self._supervisor(monkeypatch, [
 			{"slug": "5c53de3b_esphome-beta", "name": "ESPHome (beta)", "state": "stopped"},
 			{"slug": "5c53de3b_esphome", "name": "ESPHome", "state": "started"},
 		], info=self._INGRESS_INFO)
+		session = self._dashboard_session()
 		client = _client(session)
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
 		assert status == 200 and error is None
@@ -661,18 +689,18 @@ class TestEsphome:
 
 	@pytest.mark.asyncio
 	async def test_no_esphome_addon_installed(self, monkeypatch):
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "sup")
-		session = self._session_with_addons([{"slug": "core_mosquitto", "state": "started"}])
+		self._supervisor(monkeypatch, [{"slug": "core_mosquitto", "state": "started"}])
+		session = self._dashboard_session()
 		client = _client(session)
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
 		assert status == 0 and "ESPHome add-on not found" in error
 		session.request.assert_not_called()
 
 	@pytest.mark.asyncio
-	async def test_no_dashboard_found(self, monkeypatch):
-		monkeypatch.delenv(SUPERVISOR_TOKEN_ENV, raising=False)
-		session, _ = _mock_session_with_response()
-		client = _client(session)  # no url, no supervisor token
+	async def test_no_dashboard_found(self):
+		# hass is None here, as on any install where hassio is not loaded.
+		session = self._dashboard_session()
+		client = _client(session)  # no url, no Supervisor
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
 		assert status == 0 and "ESPHome dashboard not found" in error
 		session.request.assert_not_called()
@@ -682,11 +710,12 @@ class TestEsphome:
 		# First call discovers and caches, but the connection fails: the error
 		# must hint at the add-on state and the cache must be dropped so the
 		# next call re-discovers (add-on may have been restarted on a new IP).
-		monkeypatch.setenv(SUPERVISOR_TOKEN_ENV, "sup")
-		session = self._session_with_addons(
+		supervisor = self._supervisor(
+			monkeypatch,
 			[{"slug": "5c53de3b_esphome", "name": "ESPHome", "state": "started"}],
 			info=self._INGRESS_INFO,
 		)
+		session = self._dashboard_session()
 		session.request.return_value.__aenter__.side_effect = aiohttp.ClientError("no route")
 		client = _client(session)
 		status, body, error = await client.execute("GET", "/devices", None, "esphome")
@@ -695,7 +724,61 @@ class TestEsphome:
 		# Second call re-runs discovery (list + info per attempt) rather than
 		# reusing a stale base.
 		await client.execute("GET", "/devices", None, "esphome")
-		assert session.get.call_count == 4
+		assert supervisor.addons.list.await_count == 2
+		assert supervisor.addons.addon_info.await_count == 2
+
+	@pytest.mark.asyncio
+	async def test_supervisor_lookup_failure_is_reported_not_raised(self, monkeypatch):
+		# The client's errors are Home Assistant's own family; whatever one
+		# says, the caller gets a sentence and the relay loop keeps running.
+		self._supervisor(monkeypatch, [], list_error=RuntimeError("Supervisor is restarting"))
+		session = self._dashboard_session()
+		client = _client(session)
+		status, _body, error = await client.execute("GET", "/devices", None, "esphome")
+		assert status == 0
+		assert error == "Supervisor add-on lookup failed: Supervisor is restarting"
+		session.request.assert_not_called()
+
+	@pytest.mark.asyncio
+	async def test_supervisor_client_problem_is_passed_on(self, monkeypatch):
+		# hassio is loaded but its client cannot be had: that is not "no
+		# Supervisor on this install", and must not be reported as it.
+		monkeypatch.setattr(
+			rc, "_supervisor_client",
+			lambda _hass: (None, "Supervisor add-on lookup failed: not set up"),
+		)
+		client = _client(self._dashboard_session())
+		status, _body, error = await client.execute("GET", "/devices", None, "esphome")
+		assert status == 0 and error == "Supervisor add-on lookup failed: not set up"
+
+	def test_no_supervisor_client_without_hassio(self, monkeypatch):
+		# Container / Core installs: hassio is not loaded, and the Supervisor
+		# token being in the environment changes nothing — it is never read.
+		monkeypatch.setenv("SUPERVISOR_TOKEN", "sup")
+		assert rc._supervisor_client(None) == (None, None)
+		hass = SimpleNamespace(config=SimpleNamespace(components={"http", "esphome"}))
+		assert rc._supervisor_client(hass) == (None, None)
+
+	def test_supervisor_client_is_home_assistants_own(self, monkeypatch):
+		# With hassio loaded the client comes from the hassio integration and
+		# from nowhere else; if that import or call fails it is a problem to
+		# report, not a missing Supervisor.
+		import sys
+		import types
+
+		hass = SimpleNamespace(config=SimpleNamespace(components={"hassio"}))
+		sentinel = object()
+		fake = types.ModuleType("homeassistant.components.hassio")
+		fake.get_supervisor_client = lambda given: sentinel if given is hass else None
+		monkeypatch.setitem(sys.modules, "homeassistant.components.hassio", fake)
+		assert rc._supervisor_client(hass) == (sentinel, None)
+
+		def _boom(_hass):
+			raise KeyError("hassio")
+
+		fake.get_supervisor_client = _boom
+		client, problem = rc._supervisor_client(hass)
+		assert client is None and problem.startswith("Supervisor add-on lookup failed")
 
 
 class TestMessageHandling:

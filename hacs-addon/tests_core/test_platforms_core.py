@@ -13,8 +13,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant.helpers import issue_registry as ir
-from pytest_homeassistant_custom_component.common import MockConfigEntry
-from pytest_homeassistant_custom_component.components.diagnostics import (
+from pytest_homeassistant.common import MockConfigEntry
+from pytest_homeassistant.components.diagnostics import (
 	get_diagnostics_for_config_entry,
 )
 
@@ -82,6 +82,19 @@ async def loaded(hass, entry):
 		await hass.async_block_till_done()
 
 
+def _grace_runs_out(hass):
+	"""Fire the outage timer the relay started at setup.
+
+	Calling ``_raise_if_still_down`` directly would leave that timer
+	scheduled but forgotten, so nothing could cancel it.
+	"""
+	from datetime import timedelta
+	from homeassistant.util import dt as dt_util
+	from pytest_homeassistant.common import async_fire_time_changed
+
+	async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=rh.RELAY_DOWN_GRACE_SECONDS + 1))
+
+
 async def test_remote_access_sensor_follows_the_relay(hass, loaded):
 	state = hass.states.get("binary_sensor.vome_remote_access")
 	assert state is not None, [s.entity_id for s in hass.states.async_all()]
@@ -110,7 +123,7 @@ async def test_repairs_issue_raised_and_cleared(hass, loaded):
 	assert registry.async_get_issue(DOMAIN, issue_id) is None
 
 	# The grace period runs out while still down.
-	rh._raise_if_still_down(hass, loaded.entry_id)
+	_grace_runs_out(hass)
 	issue = registry.async_get_issue(DOMAIN, issue_id)
 	assert issue is not None
 	assert issue.translation_key == rh.ISSUE_RELAY_DOWN
@@ -131,7 +144,7 @@ async def test_unload_clears_a_raised_issue(hass, entry):
 	with _stubbed():
 		assert await hass.config_entries.async_setup(entry.entry_id)
 		await hass.async_block_till_done()
-		rh._raise_if_still_down(hass, entry.entry_id)
+		_grace_runs_out(hass)
 		assert registry.async_get_issue(DOMAIN, issue_id) is not None
 		assert await hass.config_entries.async_unload(entry.entry_id)
 		await hass.async_block_till_done()
@@ -187,7 +200,7 @@ async def test_a_refused_trial_link_says_so_not_check_your_internet(hass, entry)
 async def test_a_trial_near_its_end_warns_and_the_warning_goes_when_kept(hass, entry):
 	import time
 	from homeassistant.util import dt as dt_util
-	from pytest_homeassistant_custom_component.common import async_fire_time_changed
+	from pytest_homeassistant.common import async_fire_time_changed
 	from custom_components.vomesync import trial_clock as tc
 
 	hass.config_entries.async_update_entry(entry, options={CONF_RELAY: {

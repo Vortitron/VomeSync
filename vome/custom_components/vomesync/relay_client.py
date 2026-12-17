@@ -28,13 +28,12 @@ import asyncio
 import base64
 import json
 import logging
-import os
 import re
 import time
 import uuid
 from contextlib import suppress
 from datetime import timedelta
-from typing import Any, Optional
+from typing import Any, Awaitable, Optional
 from urllib.parse import unquote, urlparse
 
 from pathlib import Path
@@ -130,9 +129,6 @@ from .const import (
 	RELAY_WS_MSG_WS_DATA,
 	RELAY_WS_MSG_WS_OPEN,
 	RELAY_WS_MSG_WS_OPEN_ACK,
-	SUPERVISOR_ADDON_INFO_URL,
-	SUPERVISOR_ADDONS_URL,
-	SUPERVISOR_TOKEN_ENV,
 	RELAY_RPC_TARGET_STATES,
 	RELAY_STATES_ENTITY_RE,
 	RELAY_STATES_MAX_ENTITIES,
@@ -2470,21 +2466,23 @@ class RelayClient:
 			return self._esphome_url, None
 		if self._esphome_base_cache:
 			return self._esphome_base_cache, None
-		supervisor = os.environ.get(SUPERVISOR_TOKEN_ENV)
-		if not supervisor:
-			return None, (
+		supervisor, problem = _supervisor_client(self._hass)
+		if supervisor is None:
+			return None, problem or (
 				"ESPHome dashboard not found. Set the ESPHome dashboard URL in the "
 				"Vome relay options (no Supervisor on this install)."
 			)
-		session = self._get_session()
-		headers = {"Authorization": f"Bearer {supervisor}"}
-		payload, problem = await self._supervisor_get(session, headers, SUPERVISOR_ADDONS_URL)
-		if payload is None:
+		installed, problem = await self._supervisor_call(supervisor.addons.list())
+		if installed is None:
 			return None, problem
 		addons = [
-			addon
-			for addon in ((payload or {}).get("data") or {}).get("addons") or []
-			if "esphome" in (addon.get("slug") or "")
+			{
+				"slug": getattr(addon, "slug", None),
+				"name": getattr(addon, "name", None),
+				"state": _plain(getattr(addon, "state", None)),
+			}
+			for addon in installed
+			if "esphome" in (getattr(addon, "slug", None) or "")
 		]
 		if not addons:
 			return None, (
@@ -2501,7 +2499,7 @@ class RelayClient:
 				"Start it under Settings → Add-ons, then retry."
 			)
 		slug = started.get("slug") or ""
-		base = await self._esphome_base_for_addon(session, headers, slug)
+		base = await self._esphome_base_for_addon(supervisor, slug)
 		self._esphome_base_cache = base
 		_LOGGER.info(
 			"Relay (%s): discovered ESPHome dashboard at %s",
@@ -2509,9 +2507,7 @@ class RelayClient:
 		)
 		return self._esphome_base_cache, None
 
-	async def _esphome_base_for_addon(
-		self, session: aiohttp.ClientSession, headers: dict, slug: str
-	) -> str:
+	async def _esphome_base_for_addon(self, supervisor: Any, slug: str) -> str:
 		"""Build the dashboard base URL for a started ESPHome add-on.
 
 		The official add-on is host-networked with its web port disabled by
@@ -2524,38 +2520,72 @@ class RelayClient:
 		"""
 		hostname = slug.replace("_", "-")
 		fallback = f"http://{hostname}:{ESPHOME_DEFAULT_PORT}"
-		info_payload, problem = await self._supervisor_get(
-			session, headers, SUPERVISOR_ADDON_INFO_URL.format(slug=slug)
-		)
-		if info_payload is None:
+		info, problem = await self._supervisor_call(supervisor.addons.addon_info(slug))
+		if info is None:
 			_LOGGER.debug(
 				"Relay (%s): add-on info lookup failed (%s); falling back to %s",
 				self._server_id, problem, fallback,
 			)
 			return fallback
-		info = (info_payload or {}).get("data") or {}
-		web_port = (info.get("network") or {}).get(ESPHOME_WEB_PORT_KEY)
+		web_port = (getattr(info, "network", None) or {}).get(ESPHOME_WEB_PORT_KEY)
 		if web_port:
 			return f"http://{hostname}:{web_port}"
-		ingress_port = info.get("ingress_port")
-		if info.get("ingress") and ingress_port:
+		ingress_port = getattr(info, "ingress_port", None)
+		if getattr(info, "ingress", False) and ingress_port:
 			return f"http://{ESPHOME_INGRESS_HOST}:{ingress_port}"
 		return fallback
 
-	async def _supervisor_get(
-		self, session: aiohttp.ClientSession, headers: dict, url: str
-	) -> tuple[Optional[dict], Optional[str]]:
-		"""GET a Supervisor API URL; return ``(json, None)`` or ``(None, problem)``."""
+	async def _supervisor_call(self, call: Awaitable[Any]) -> tuple[Any, Optional[str]]:
+		"""Await one Supervisor client call; return ``(result, None)`` or ``(None, problem)``.
+
+		The client is Home Assistant's own (see :func:`_supervisor_client`), so
+		how it reaches the Supervisor, and with what, is Home Assistant's
+		business.  Its errors are a family of their own that older releases
+		name differently, hence the broad catch: a lookup that fails for any
+		reason is a problem to report, never one to raise into the relay loop.
+		"""
 		try:
-			async with session.get(
-				url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)
-			) as resp:
-				if resp.status != 200:
-					return None, f"Supervisor add-on lookup failed (HTTP {resp.status})."
-				return await resp.json(), None
-		except (asyncio.TimeoutError, aiohttp.ClientError, ValueError) as err:
+			return await asyncio.wait_for(call, timeout=SUPERVISOR_LOOKUP_TIMEOUT), None
+		except asyncio.TimeoutError:
+			_LOGGER.debug("Relay (%s): Supervisor lookup timed out", self._server_id)
+			return None, "Supervisor add-on lookup failed: timed out."
+		except Exception as err:  # noqa: BLE001 - see docstring
 			_LOGGER.debug("Relay (%s): Supervisor lookup failed: %s", self._server_id, err)
 			return None, f"Supervisor add-on lookup failed: {err}"
+
+
+SUPERVISOR_LOOKUP_TIMEOUT = 10
+
+
+def _plain(value: Any) -> Any:
+	"""An enum member's value, anything else as it is (the client's states are enums)."""
+	return getattr(value, "value", value)
+
+
+def _supervisor_client(hass: Optional[HomeAssistant]) -> tuple[Any, Optional[str]]:
+	"""Home Assistant's own Supervisor client: ``(client, None)`` or ``(None, problem)``.
+
+	``(None, None)`` means there is no Supervisor here (Container, Core) and
+	the caller says so in its own words.
+
+	This is the only way the integration talks to the Supervisor.  It used to
+	call ``http://supervisor/addons`` itself with Core's ``SUPERVISOR_TOKEN``,
+	which Home Assistant deprecated in 2026.12 (the "Deprecated use of the
+	Supervisor API token" repair, raised on every home that looked up its
+	ESPHome add-on) and stops accepting in 2027.6.  The client goes over the
+	Supervisor's socket where there is one.
+
+	Imported here, not at the top of the module: ``hassio`` is not installed
+	on a Container install and must not be needed to load the integration.
+	"""
+	if hass is None or "hassio" not in getattr(hass.config, "components", ()):
+		return None, None
+	try:
+		from homeassistant.components.hassio import get_supervisor_client
+		return get_supervisor_client(hass), None
+	except Exception as err:  # noqa: BLE001 - a Core without the client, or one not set up yet
+		_LOGGER.debug("Supervisor client unavailable: %s", err)
+		return None, f"Supervisor add-on lookup failed: {err}"
 
 
 # ── Device-authorisation HTTP helpers (used by the config/options flow) ──────

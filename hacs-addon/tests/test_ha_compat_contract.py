@@ -180,3 +180,73 @@ def login_watch_ban_logger():
 	from custom_components.vomesync import login_watch
 
 	return login_watch.BAN_LOGGER
+
+
+class TestSupervisorIsReachedThroughHomeAssistant:
+	"""The integration never calls the Supervisor itself.
+
+	Home Assistant 2026.12 raises the repair "Deprecated use of the Supervisor
+	API token" on any home where something inside Core calls
+	``http://supervisor/...`` with Core's ``SUPERVISOR_TOKEN``, and 2027.6 stops
+	accepting the call.  The ESPHome add-on lookup did exactly that until
+	December 2026, so every HAOS home using ESPHome through Vome showed the
+	repair (seen on GamlaBio, reference ``/addons``).
+
+	The lookup now goes through ``hassio.get_supervisor_client``, which uses the
+	Supervisor's socket.  This reads the integration's code — strings in code,
+	not comments or docstrings, which may say what used to happen — so a new
+	call written the old way fails here instead of on customers' Repairs pages.
+	The add-on under ``vome/panel`` is a different program with a token of its
+	own and is not covered by this.
+	"""
+
+	_FORBIDDEN = ("http://supervisor", "SUPERVISOR_TOKEN", "HASSIO_TOKEN")
+
+	@staticmethod
+	def _code_strings(path):
+		import ast
+
+		tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+		docstrings = set()
+		for node in ast.walk(tree):
+			if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+				body = getattr(node, "body", None) or []
+				if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+					docstrings.add(id(body[0].value))
+		for node in ast.walk(tree):
+			if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings:
+				yield node.lineno, node.value
+
+	def test_no_supervisor_url_or_token_in_the_integration(self):
+		from pathlib import Path
+
+		root = Path(__file__).resolve().parents[2] / "custom_components" / "vomesync"
+		files = sorted(root.rglob("*.py"))
+		assert files, f"no integration source found under {root}"
+		found = [
+			f"{path.relative_to(root)}:{line}: {value[:80]!r}"
+			for path in files
+			for line, value in self._code_strings(path)
+			if any(bad in value for bad in self._FORBIDDEN)
+		]
+		assert not found, (
+			"The integration reaches the Supervisor by itself again. Use "
+			"relay_client._supervisor_client (Home Assistant's own client): "
+			+ "; ".join(found)
+		)
+
+	def test_the_check_sees_a_call_written_the_old_way(self, tmp_path):
+		# The guard above is only worth having if it would have caught the
+		# original, and if it leaves prose about the old way alone.
+		old = tmp_path / "old.py"
+		old.write_text(
+			'"""Used to call http://supervisor with SUPERVISOR_TOKEN."""\n'
+			"import os\n"
+			'URL = "http://supervisor/addons"\n'
+			"def f():\n"
+			'\t"""SUPERVISOR_TOKEN is mentioned here too."""\n'
+			'\treturn os.environ.get("SUPERVISOR_TOKEN")\n',
+			encoding="utf-8",
+		)
+		hits = [value for _line, value in self._code_strings(old) if any(b in value for b in self._FORBIDDEN)]
+		assert hits == ["http://supervisor/addons", "SUPERVISOR_TOKEN"]

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.89 — 17 December 2026
+
+**The "Deprecated use of the Supervisor API token" repair.** If you use
+ESPHome through Vome, Home Assistant may have shown this repair since
+December. One cause was Vome: it looked up your ESPHome app in a way Home
+Assistant is retiring, and that would have stopped working in Home Assistant
+2027.6. Vome now asks through Home Assistant's own Supervisor connection. The
+repair goes after Home Assistant's machine is next restarted. If it comes back,
+something else in your setup makes the same kind of call; **Learn more** on the
+repair says how to find it.
+
+Bundles the Vome integration 0.9.73.
+
 ## 0.3.88 — 11 December 2026
 
 **"AI tools", as Home Assistant calls it now.** Since Home Assistant 2026.11,
