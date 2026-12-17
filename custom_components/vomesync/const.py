@@ -182,12 +182,13 @@ def relay_ws_url_for_portal(portal_url: str, offered: str | None = None) -> str:
 		return STAGING_RELAY_WS_URL
 	return offered or DEFAULT_RELAY_WS_URL
 
-# Local Home Assistant core API for executing relayed calls.  Supervisor token
-# first (HAOS / Supervised); a configured long-lived token is the fallback.
-# NOTE: the Supervisor's /core/api proxy is add-on-only — it 401s core's own
-# token — so local core calls use a minted long-lived token instead (see
-# relay_client.async_ensure_local_access_token).  The Supervisor API is still
-# used (token below) for ESPHome add-on discovery.
+# Local Home Assistant core API for executing relayed calls.  The Supervisor's
+# /core/api proxy is add-on-only — it 401s core's own token — so local core
+# calls use a minted long-lived token (see
+# relay_client.async_ensure_local_access_token); a configured long-lived token
+# is the fallback.  Nothing here uses Core's Supervisor token: ESPHome add-on
+# discovery goes through Home Assistant's own Supervisor client
+# (relay_client._supervisor_client).
 #
 # LAST-RESORT fallback only.  Since HA 2026.8 the listen port is a UI setting
 # (Settings → System → Network) and new installs default to port 80, so this
@@ -195,7 +196,6 @@ def relay_ws_url_for_portal(portal_url: str, offered: str | None = None) -> str:
 # derives the real one from the running instance and only lands here when it
 # cannot (no hass, or the http integration has not started yet).
 DEFAULT_LOCAL_CORE_URL = "http://127.0.0.1:8123"
-SUPERVISOR_TOKEN_ENV = "SUPERVISOR_TOKEN"  # noqa: S105 - env var name, not a secret
 
 # Relay WebSocket message types + reconnect tuning.
 RELAY_WS_MSG_HELLO = "hello"
@@ -419,8 +419,6 @@ RELAY_WS_MAX_COMMAND_BYTES = 2_000_000
 # ha_rpc (request/response); the streaming build commands are WebSocket command
 # channels on the dashboard and ride ws_open/ws_data/ws_close instead — see
 # ESPHOME_STREAM_COMMANDS below.
-SUPERVISOR_ADDONS_URL = "http://supervisor/addons"
-SUPERVISOR_ADDON_INFO_URL = "http://supervisor/addons/{slug}/info"
 ESPHOME_DEFAULT_PORT = 6052
 ESPHOME_WEB_PORT_KEY = "6052/tcp"  # the add-on's optional direct web port mapping
 # Exact path portions (query excluded) of the brokered ESPHome REST subset —

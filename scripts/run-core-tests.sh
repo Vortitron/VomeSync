@@ -25,6 +25,11 @@ if ! .venv-core/bin/python -c "import hassil, turbojpeg, pymicro_vad" 2>/dev/nul
 		"home-assistant-intents==2026.12.1" "gazetteer-matcher==1.1.0" \
 		"PyTurboJPEG==1.8.3" "pymicro-vad==1.0.1" "pyspeex-noise==1.0.2"
 fi
+# The Supervisor client the hassio component brings (its manifest's pin for
+# Core $HA_VERSION): the ESPHome add-on lookup goes through it.
+if ! .venv-core/bin/python -c "import aiohasupervisor" 2>/dev/null; then
+	"$UV" pip install -q --python .venv-core/bin/python "aiohasupervisor==0.11.0"
+fi
 # -p no:respx: let Home Assistant install its httpx alias before respx loads.
 exec .venv-core/bin/python -m pytest hacs-addon/tests_core -q -p no:cacheprovider -p no:respx \
 	-o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function "$@"
