@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.3.91 — 22 December 2026
+
+**Your AI can use the tools your other integrations offer.** Some
+integrations come with tools for AI assistants: KNX can read its bus and
+project, for example. Until now only Home Assistant's own assistant could use
+them. An AI connected through Vome can now list them, and run one if you allow
+it.
+
+It is off until you turn it on: on vome.io, under Account → API tokens, edit
+the key and tick **Use other integrations' AI tools**. These tools act inside
+Home Assistant, past the key's other limits, so tick it only for an AI you
+trust with that home. Unless a tool says it is harmless, your AI is told to
+ask you first, and vome.io's log shows which tool ran.
+
+Bundles the Vome integration 0.9.75.
+
 ## 0.3.90 — 17 December 2026
 
 **Dashboard pictures for your AI, without your login.** An AI working on your

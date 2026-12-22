@@ -58,9 +58,12 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 
 
 def _register_ws_commands(hass: HomeAssistant) -> None:
-	"""Vome's WebSocket commands (the list of commands the home accepts)."""
+	"""Vome's WebSocket commands: the commands the home accepts, and other
+	integrations' AI tools."""
 	from .ws_commands import async_register_ws_commands
 	async_register_ws_commands(hass)
+	from .llm_tools import async_register_llm_tools
+	async_register_llm_tools(hass)
 
 
 def _register_viewer_token(hass: HomeAssistant) -> None:
