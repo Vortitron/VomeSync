@@ -9,7 +9,7 @@ DOMAIN = "vomesync"
 # add-on copies a newer build into /config, the file on disk is new but the
 # module Home Assistant is running is still old. Comparing this constant with
 # the on-disk manifest is how the panel knows a restart is required.
-INTEGRATION_VERSION = "0.9.75"
+INTEGRATION_VERSION = "0.9.76"
 
 # Configuration keys
 CONF_PERSONAL_KEY = "personal_key"
@@ -413,6 +413,13 @@ WS_ERROR_STATUS: dict[str, int] = {
 	"timeout": 504,
 }
 RELAY_WS_MAX_COMMAND_BYTES = 2_000_000
+# The largest answer to one WebSocket command that is passed on. aiohttp's own
+# default is 4 MiB, and a big home's Marketplace list is past that (4.86 MB,
+# GamlaBio, 29 Dec 2026). Vome's end takes frames up to 16 MiB, and this
+# travels inside one as an escaped string, which has its own limit: a frame
+# over the 16 MiB would close the relay connection instead of failing one call.
+RELAY_WS_MAX_REPLY_BYTES = 8 * 1024 * 1024
+RELAY_WS_MAX_ESCAPED_BYTES = 15 * 1024 * 1024
 
 # ESPHome dashboard: discovered via the Supervisor add-on API on HAOS / Supervised
 # installs, or set explicitly (CONF_RELAY_ESPHOME_URL).  The REST subset rides

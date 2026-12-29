@@ -224,6 +224,56 @@ class TestExecute:
 		assert status == 200 and error is None
 		assert json.loads(body) == [{"area_id": "kitchen"}]
 
+	@staticmethod
+	async def _ask_a_house_that_answers(result):
+		"""One command to a real local WebSocket server giving this answer."""
+		from aiohttp import web
+
+		async def house(request):
+			ws = web.WebSocketResponse()
+			await ws.prepare(request)
+			await ws.send_json({"type": "auth_required"})
+			await ws.receive_json()
+			await ws.send_json({"type": "auth_ok"})
+			await ws.receive_json()
+			await ws.send_json({"id": 1, "type": "result", "success": True, "result": result})
+			await ws.receive()
+			return ws
+
+		app = web.Application()
+		app.router.add_get("/api/websocket", house)
+		runner = web.AppRunner(app)
+		await runner.setup()
+		site = web.TCPSite(runner, "127.0.0.1", 0)
+		await site.start()
+		port = site._server.sockets[0].getsockname()[1]
+		try:
+			async with aiohttp.ClientSession() as session:
+				client = _client(session, local_token="llt", local_url=f"http://127.0.0.1:{port}")
+				return await client.execute(None, None, {"type": "marketplace/list"}, target="websocket")
+		finally:
+			await runner.cleanup()
+
+	@pytest.mark.asyncio
+	async def test_an_answer_past_aiohttps_own_limit_comes_back(self):
+		"""GamlaBio's Marketplace list is 4.86 MB; the default stops at 4 MiB."""
+		status, body, error = await self._ask_a_house_that_answers("x" * 5_000_000)
+		assert status == 200 and error is None
+		assert len(json.loads(body)) == 5_000_000
+
+	@pytest.mark.asyncio
+	async def test_an_answer_too_large_to_relay_says_so(self):
+		status, body, error = await self._ask_a_house_that_answers("x" * 9_000_000)
+		assert status == 0 and body is None
+		assert "too large to relay" in error
+
+	@pytest.mark.asyncio
+	async def test_an_answer_that_outgrows_the_frame_is_refused_too(self):
+		"""It travels as a string inside a string, so escapes double twice; a
+		frame over the limit drops the whole connection, not this one call."""
+		status, body, error = await self._ask_a_house_that_answers("\\" * 4_100_000)
+		assert status == 0 and "too large to relay" in error
+
 	@pytest.mark.asyncio
 	async def test_websocket_rejects_malformed_command(self):
 		session, _ = _mock_session_with_response()

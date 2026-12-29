@@ -108,6 +108,8 @@ from .const import (
 	RELAY_RPC_TIMEOUT,
 	RELAY_WS_MAX_REPLY_TIMEOUT,
 	RELAY_WS_MAX_COMMAND_BYTES,
+	RELAY_WS_MAX_ESCAPED_BYTES,
+	RELAY_WS_MAX_REPLY_BYTES,
 	WS_COMMAND_DENIED_PREFIXES,
 	WS_COMMAND_TYPE_RE,
 	WS_ERROR_STATUS,
@@ -638,6 +640,13 @@ def _core_call_timeout(asked: Any) -> float:
 	if isinstance(asked, bool) or not isinstance(asked, (int, float)) or asked <= 0:
 		return RELAY_RPC_TIMEOUT
 	return min(max(RELAY_RPC_TIMEOUT, asked), RELAY_WS_MAX_REPLY_TIMEOUT)
+
+
+def _too_large_to_relay(cmd_type: str) -> str:
+	return (
+		f"The answer to {cmd_type!r} is too large to relay (limit "
+		f"{RELAY_WS_MAX_REPLY_BYTES // (1024 * 1024)} MB). Ask for less of it."
+	)
 
 
 def _ws_reply_timeout(command: dict) -> float:
@@ -2174,6 +2183,7 @@ class RelayClient:
 		try:
 			async with session.ws_connect(
 				ws_url, heartbeat=30, timeout=aiohttp.ClientTimeout(total=RELAY_RPC_TIMEOUT),
+				max_msg_size=RELAY_WS_MAX_REPLY_BYTES,
 			) as ws:
 				msg = await ws.receive_json(timeout=RELAY_RPC_TIMEOUT)
 				if msg.get("type") != "auth_required":
@@ -2190,12 +2200,24 @@ class RelayClient:
 					result = await ws.receive_json(timeout=reply_timeout)
 					if result.get("type") == "result" and result.get("id") == 1:
 						if result.get("success"):
-							return 200, json.dumps(result.get("result")), None
+							answer = json.dumps(result.get("result"))
+							if (
+								len(answer) > RELAY_WS_MAX_ESCAPED_BYTES // 4
+								and len(json.dumps(answer)) > RELAY_WS_MAX_ESCAPED_BYTES
+							):
+								return 0, None, _too_large_to_relay(cmd_type)
+							return 200, answer, None
 						err = result.get("error") or {}
 						code = _ws_error_status(err)
 						return code, json.dumps({"error": err}), None
 		except asyncio.TimeoutError:
 			return 0, None, "Local Home Assistant WebSocket timed out."
+		except TypeError as err:
+			# What aiohttp raises when a frame that is not text arrives: over
+			# the size limit it hands back an error frame with code 1009.
+			if "1009" not in str(err) and "TOO_BIG" not in str(err).upper():
+				raise
+			return 0, None, _too_large_to_relay(cmd_type)
 		except aiohttp.ClientError as err:
 			return 0, None, f"Local Home Assistant WebSocket error: {err}"
 

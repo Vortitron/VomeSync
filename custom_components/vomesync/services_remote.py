@@ -918,7 +918,8 @@ def async_register_remote_services(hass: HomeAssistant) -> None:
 		# Watch for the result in the background: the service returns now so
 		# the panel (or the button) is not held open for two minutes, and the
 		# sensor and a notification carry the answer when it lands.
-		hass.async_create_task(health_score.async_watch_for_report(hass, entry))
+		hass.async_create_task(health_score.async_watch_for_report(
+			hass, entry, report_id=result.get("report_id") or ""))
 		return result
 
 	async def _health_score_get(call: ServiceCall) -> ServiceResponse:
