@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.92 — 29 December 2026
+
+**The Home Assistant Score shows the new result.** After you ran a check, the
+score in Home Assistant could stay at the old number: it took the report from
+before as the answer. It now waits for the check you started, also when that
+has to queue for a while.
+
+**No more recorder warning about the score.** Home Assistant logged that the
+score's attributes were too large to save. The findings are still on the
+sensor; only the score itself is kept in the history.
+
+**Large answers come through.** On a big home, some lists (the Marketplace, for
+one) were too large for Vome to pass on, and failed without saying why. The
+limit is now twice as high, and past it you are told.
+
+Bundles the Vome integration 0.9.76.
+
 ## 0.3.91 — 22 December 2026
 
 **Your AI can use the tools your other integrations offer.** Some

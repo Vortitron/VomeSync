@@ -545,3 +545,45 @@ class TestTheReportSurvivesARestart:
 		restore = source.index("health_score.async_restore_report(hass, entry)")
 		assert platforms < restore
 		assert "async_create_background_task" in source[platforms:restore + 80]
+
+
+# ── Waiting for the check that was asked for ────────────────────────────────
+
+class TestTheRightReportIsWaitedFor:
+	"""29 Dec 2026: the sensor kept a twelve-day-old score. The first poll came
+	fifteen seconds in, got the report before, and the wait ended there."""
+
+	async def _watch(self, entry, answers, report_id="new"):
+		hass = _hass(entry)
+		replies = AsyncMock(side_effect=answers)
+		with patch.object(hs, "async_refresh_report", replies), \
+			patch.object(hs, "_notify_result", AsyncMock()) as told, \
+			patch("asyncio.sleep", AsyncMock()):
+			got = await hs.async_watch_for_report(hass, entry, report_id=report_id)
+		return got, told, replies
+
+	@pytest.mark.asyncio
+	async def test_the_report_before_is_not_taken_for_it(self, linked_entry):
+		old, new = {"id": "old", "score": 34}, {"id": "new", "score": 28}
+		got, told, replies = await self._watch(linked_entry, [old, None, old, new])
+		assert got == new
+		assert replies.await_count == 4
+		told.assert_awaited_once()
+
+	@pytest.mark.asyncio
+	async def test_a_check_that_failed_ends_the_wait_quietly(self, linked_entry):
+		old = {"id": "old", "score": 34, "newest": {"id": "new", "status": "failed"}}
+		got, told, replies = await self._watch(linked_entry, [old])
+		assert got is None
+		assert replies.await_count == 1
+		told.assert_not_awaited()
+
+	@pytest.mark.asyncio
+	async def test_a_first_check_with_no_id_takes_what_comes(self, linked_entry):
+		got, _told, _replies = await self._watch(linked_entry, [None, {"id": "x"}], report_id="")
+		assert got == {"id": "x"}
+
+
+def test_the_findings_are_not_written_to_the_recorder():
+	from custom_components.vomesync.sensor import VomeHealthScoreSensor
+	assert {"findings", "categories"} <= VomeHealthScoreSensor._unrecorded_attributes

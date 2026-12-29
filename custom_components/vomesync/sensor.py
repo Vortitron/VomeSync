@@ -90,6 +90,10 @@ class VomeHealthScoreSensor(SensorEntity):
 	_attr_should_poll = False
 	_attr_icon = "mdi:heart-pulse"
 	_attr_native_unit_of_measurement = "/100"
+	# The report is on the entity to be read now; its history is the score.
+	# With the findings in, the attributes pass the recorder's 16 KB limit and
+	# it drops all of them, with a warning at every change.
+	_unrecorded_attributes = frozenset({"findings", "categories", "summary"})
 
 	def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
 		self.hass = hass

@@ -77,7 +77,11 @@ NOTIFICATION_ID = f"{DOMAIN}_health_score"
 # How long to wait for a queued check before giving up on watching it.  The
 # check itself takes a minute or two; this is the ceiling, not the target.
 POLL_INTERVAL_SECONDS = 15
-POLL_TIMEOUT_SECONDS = 600
+# Checks wait their turn at Vome behind longer jobs (a big home's backup), so
+# after ten minutes keep looking, only less often.
+POLL_TIMEOUT_SECONDS = 45 * 60
+POLL_EAGER_SECONDS = 600
+POLL_PATIENT_INTERVAL_SECONDS = 60
 
 
 def _relay(entry: ConfigEntry) -> dict:
@@ -295,6 +299,7 @@ async def async_run_check(
 		"expires_at": _relay(entry).get(CONF_RELAY_GUEST_EXPIRES),
 		"server_id": server_id,
 		"remote_url": remote_url(entry),
+		"report_id": result.get("report_id") or "",
 	}
 
 
@@ -331,6 +336,9 @@ async def async_refresh_report(
 	report = payload.get("report")
 	if not report:
 		return None
+	newest = payload.get("newest")
+	if isinstance(report, dict) and isinstance(newest, dict):
+		report["newest"] = newest
 	# URLs live next to the findings so the panel can link without
 	# reconstructing them from a stale status payload.
 	if isinstance(report, dict):
@@ -368,8 +376,13 @@ async def async_restore_report(hass: HomeAssistant, entry: ConfigEntry) -> Optio
 
 async def async_watch_for_report(
 	hass: HomeAssistant, entry: ConfigEntry, *, timeout: int = POLL_TIMEOUT_SECONDS,
+	report_id: str = "",
 ) -> Optional[dict]:
 	"""Poll until the queued check finishes, then publish it.
+
+	``report_id`` is the check being waited for. The first answer used to be
+	taken for it, and that is the report *before* it whenever the new one is
+	still running, so the sensor kept the old score and nobody was told.
 
 	Deliberately a bounded loop rather than a permanent timer: a check is
 	something a person just asked for, and nothing here should keep
@@ -377,13 +390,21 @@ async def async_watch_for_report(
 	"""
 	import asyncio
 
-	deadline = time.monotonic() + timeout
+	started = time.monotonic()
+	deadline = started + timeout
 	while time.monotonic() < deadline:
-		await asyncio.sleep(POLL_INTERVAL_SECONDS)
+		eager = time.monotonic() - started < POLL_EAGER_SECONDS
+		await asyncio.sleep(POLL_INTERVAL_SECONDS if eager else POLL_PATIENT_INTERVAL_SECONDS)
 		try:
 			report = await async_refresh_report(hass, entry)
 		except Exception as err:  # noqa: BLE001 - a poll failure is not fatal
 			_LOGGER.debug("Vome health score: poll failed (%s)", err)
+			continue
+		if report and report_id and report.get("id") != report_id:
+			newest = report.get("newest") or {}
+			if newest.get("id") == report_id and newest.get("status") == "failed":
+				_LOGGER.warning("Vome health score: the check did not finish; the last score stands")
+				return None
 			continue
 		if report:
 			await _notify_result(hass, entry, report)
