@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.93 — 1 January 2027
+
+**Easier to find in the Marketplace.** Home Assistant 2027.1 lets you filter
+the Marketplace by how an integration connects. Vome now says that it uses the
+cloud, so it shows up under that filter.
+
+Bundles the Vome integration 0.9.77.
+
 ## 0.3.92 — 29 December 2026
 
 **The Home Assistant Score shows the new result.** After you ran a check, the
