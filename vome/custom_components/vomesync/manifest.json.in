@@ -16,6 +16,9 @@
 		"@Vortitron"
 	],
 	"config_flow": true,
+	"connectivity": [
+		"cloud"
+	],
 	"dependencies": [],
 	"documentation": "https://github.com/Vortitron/VomeSync",
 	"integration_type": "device",
@@ -24,5 +27,5 @@
 	"requirements": [
 		"websockets>=11.0.0"
 	],
-	"version": "0.9.76"
+	"version": "0.9.77"
 }
