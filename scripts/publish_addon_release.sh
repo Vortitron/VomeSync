@@ -38,9 +38,11 @@ payload=$(RELEASE_NOTES_FILE="${RELEASE_NOTES_FILE:-}" python3 -c "
 import json, os
 tag = os.environ['RELEASE_TAG_RESOLVED']
 notes_file = os.environ.get('RELEASE_NOTES_FILE') or ''
-# Never 'Latest': HACS installs whatever GitHub calls the latest release, and
-# that must be the integration's vX.Y.Z, not an add-on's tag.
-release = {'tag_name': tag, 'name': tag, 'target_commitish': 'main', 'make_latest': 'false'}
+# Never what a store installs as the integration, whose vX.Y.Z releases share
+# this repo. HACS takes the release GitHub calls latest (make_latest). The
+# Marketplace ignores that: since Home Assistant 2026.12.3 it takes the newest
+# one that isn't a pre-release, and offered vome-addon-vX as an update.
+release = {'tag_name': tag, 'name': tag, 'target_commitish': 'main', 'make_latest': 'false', 'prerelease': True}
 if notes_file and os.path.isfile(notes_file):
     release['body'] = open(notes_file, encoding='utf-8').read()
 else:

@@ -109,6 +109,8 @@ def test_addon_releases_never_take_latest_from_the_integration():
 	# integration's vX.Y.Z, so add-on releases are published make_latest=false.
 	script = (ROOT / "scripts" / "publish_addon_release.sh").read_text(encoding="utf-8")
 	assert "'make_latest': 'false'" in script
+	# The Marketplace ignores "latest" and skips only pre-releases.
+	assert "'prerelease': True" in script
 
 
 def test_the_repository_holds_exactly_one_manifest_json():
